@@ -66,7 +66,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -74,7 +73,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AgendaItem
 import com.example.data.AppCategories
@@ -102,7 +100,6 @@ import java.util.Calendar
 @Composable
 fun DashboardScreen(
     userName: String?,
-    userPhotoUrl: String?,
     appearance: AppAppearanceSettings,
     hasCalendarPermission: Boolean,
     walletsState: UiState<List<Wallet>>,
@@ -135,7 +132,7 @@ fun DashboardScreen(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Dynamic Greeting Header + Live Clock + Theme Switcher + Profile Avatar
+        // Dynamic Greeting Header + Live Clock + Theme Switcher + Profile/Data Avatar
         item(key = "dashboard_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -200,7 +197,7 @@ fun DashboardScreen(
                         }
                     }
 
-                    // Profile Avatar
+                    // Local Profile & Backup Avatar
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -211,21 +208,13 @@ fun DashboardScreen(
                             .clickable(onClick = onOpenProfile)
                             .testTag("profile_avatar_button")
                     ) {
-                        if (!userPhotoUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = userPhotoUrl,
-                                contentDescription = stringResource(R.string.cd_profile),
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Text(
+                                text = firstName.first().uppercase(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
-                        } else {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                Text(
-                                    text = firstName.first().uppercase(),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
                         }
                     }
                 }

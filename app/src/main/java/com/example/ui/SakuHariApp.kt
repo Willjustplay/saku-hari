@@ -31,28 +31,31 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.EventNote
+import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlarmAdd
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.EventNote
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -65,6 +68,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -83,12 +87,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -97,24 +100,25 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AgendaItem
 import com.example.data.AgendaRepository
+import com.example.data.BackupImportMode
+import com.example.data.BackupPayload
+import com.example.data.DataBackupManager
 import com.example.data.FinanceRepository
 import com.example.data.FinanceTransaction
+import com.example.data.LocalDataStore
 import com.example.data.MonthlyBudget
 import com.example.data.TransactionType
 import com.example.data.UiState
 import com.example.data.Wallet
-import com.example.data.signOutUser
 import com.example.integration.AlarmIntegrationManager
 import com.example.integration.CalendarIntegrationManager
 import com.example.integration.IntegrationPrefsStore
 import com.example.viewmodel.AgendaViewModel
 import com.example.viewmodel.FinanceViewModel
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 enum class AppTab(
     val labelRes: Int,
@@ -124,7 +128,7 @@ enum class AppTab(
 ) {
     HOME(R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_tab_home"),
     FINANCE(R.string.nav_finance, Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, "nav_tab_finance"),
-    AGENDA(R.string.nav_agenda, Icons.Rounded.EventNote, Icons.Outlined.EventNote, "nav_tab_agenda"),
+    AGENDA(R.string.nav_agenda, Icons.AutoMirrored.Rounded.EventNote, Icons.AutoMirrored.Outlined.EventNote, "nav_tab_agenda"),
     REPORTS(R.string.nav_reports, Icons.Rounded.PieChart, Icons.Outlined.PieChart, "nav_tab_reports")
 }
 
@@ -143,42 +147,36 @@ private sealed interface ActiveSheet {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SakuHariApp(
-    user: FirebaseUser,
     requestedTab: AppTab? = null,
     onRequestedTabConsumed: () -> Unit = {}
 ) {
-    val uid = user.uid
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val localStore = remember(context) { LocalDataStore.getInstance(context) }
     val prefsStore = remember(context) { IntegrationPrefsStore.getInstance(context) }
 
     val financeViewModel: FinanceViewModel = viewModel(
-        key = "finance_$uid",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val dbId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(dbId)
-                FinanceViewModel(FinanceRepository(db), uid)
+                FinanceViewModel(FinanceRepository(app.applicationContext))
             }
         }
     )
 
     val agendaViewModel: AgendaViewModel = viewModel(
-        key = "agenda_$uid",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val dbId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(dbId)
-                AgendaViewModel(AgendaRepository(db), uid, app.applicationContext)
+                AgendaViewModel(AgendaRepository(app.applicationContext), app.applicationContext)
             }
         }
     )
 
+    val profileName by prefsStore.profileName.collectAsStateWithLifecycle()
     val appearance by prefsStore.appearance.collectAsStateWithLifecycle()
+    val localSnapshot by localStore.snapshot.collectAsStateWithLifecycle()
     val integrationSettings by agendaViewModel.integrationSettings.collectAsStateWithLifecycle()
     val upcomingAlarms by agendaViewModel.upcomingAlarms.collectAsStateWithLifecycle()
     val deviceCalendarEvents by agendaViewModel.deviceCalendarEvents.collectAsStateWithLifecycle()
@@ -199,6 +197,8 @@ fun SakuHariApp(
     val statusFilter by agendaViewModel.statusFilter.collectAsStateWithLifecycle()
     val priorityFilter by agendaViewModel.priorityFilter.collectAsStateWithLifecycle()
     val agendaSaving by agendaViewModel.isSaving.collectAsStateWithLifecycle()
+
+    var pendingImportPayload by remember { mutableStateOf<BackupPayload?>(null) }
 
     // Live runtime permission state (refreshed on resume & permission callbacks)
     var hasCalendarRead by remember { mutableStateOf(CalendarIntegrationManager.hasReadCalendarPermission(context)) }
@@ -251,6 +251,76 @@ fun SakuHariApp(
         }
     }
 
+    // Storage Access Framework (SAF) launchers for Export & Import
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val json = DataBackupManager.buildBackupJson(localStore.currentSnapshot, prefsStore)
+            DataBackupManager.writeTextToUri(context, uri, json)
+                .onSuccess {
+                    agendaViewModel.emitMessage("Backup berhasil diekspor ke file JSON")
+                }
+                .onFailure { err ->
+                    agendaViewModel.emitMessage(err.localizedMessage ?: "Gagal mengekspor file backup.")
+                }
+        }
+    }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val csv = DataBackupManager.buildTransactionsCsv(localStore.currentSnapshot.transactions)
+            DataBackupManager.writeTextToUri(context, uri, csv)
+                .onSuccess {
+                    agendaViewModel.emitMessage("Riwayat transaksi diekspor ke file CSV")
+                }
+                .onFailure { err ->
+                    agendaViewModel.emitMessage(err.localizedMessage ?: "Gagal mengekspor file CSV.")
+                }
+        }
+    }
+
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            DataBackupManager.readTextFromUri(context, uri)
+                .onSuccess { content ->
+                    DataBackupManager.parseBackupJson(content)
+                        .onSuccess { payload ->
+                            pendingImportPayload = payload
+                        }
+                        .onFailure { err ->
+                            agendaViewModel.emitMessage(err.localizedMessage ?: "File backup tidak valid.")
+                        }
+                }
+                .onFailure { err ->
+                    agendaViewModel.emitMessage(err.localizedMessage ?: "Gagal membaca file backup.")
+                }
+        }
+    }
+
+    fun launchExportJson() {
+        exportJsonLauncher.launch(DataBackupManager.suggestedBackupFileName())
+    }
+
+    fun launchExportCsv() {
+        if (localStore.currentSnapshot.transactions.isEmpty()) {
+            agendaViewModel.emitMessage("Belum ada transaksi untuk diekspor ke CSV.")
+            return
+        }
+        exportCsvLauncher.launch(DataBackupManager.suggestedTransactionsCsvFileName())
+    }
+
+    fun launchImportJson() {
+        importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+    }
+
     fun requestCalendarPermissions() {
         calendarPermissionLauncher.launch(
             arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
@@ -288,6 +358,8 @@ fun SakuHariApp(
 
     val walletsList = (walletsState as? UiState.Success)?.data.orEmpty()
     val pendingAgendaCount = (todayAgenda.totalCount - todayAgenda.completedCount).coerceAtLeast(0)
+    val localDataSummaryText =
+        "Tersimpan di perangkat: ${localSnapshot.wallets.size} dompet • ${localSnapshot.transactions.size} transaksi • ${localSnapshot.budgets.size} anggaran • ${localSnapshot.tasks.size} agenda."
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -444,8 +516,7 @@ fun SakuHariApp(
                         ) { tab ->
                             when (tab) {
                                 AppTab.HOME -> DashboardScreen(
-                                    userName = user.displayName,
-                                    userPhotoUrl = user.photoUrl?.toString(),
+                                    userName = profileName,
                                     appearance = appearance,
                                     hasCalendarPermission = hasCalendarRead,
                                     walletsState = walletsState,
@@ -586,11 +657,21 @@ fun SakuHariApp(
                         testTag = "quick_chooser_transaction"
                     )
                     QuickAddOptionCard(
-                        icon = Icons.Rounded.EventNote,
+                        icon = Icons.AutoMirrored.Rounded.EventNote,
                         title = "Tambah Tugas atau Jadwal",
                         subtitle = "Atur prioritas, alarm pengingat & sinkron kalender",
                         onClick = { activeSheet = ActiveSheet.AgendaEditor() },
                         testTag = "quick_chooser_agenda"
+                    )
+                    QuickAddOptionCard(
+                        icon = Icons.Rounded.FolderZip,
+                        title = "Impor & Ekspor Backup File",
+                        subtitle = "Cadangkan JSON, pulihkan data, atau ekspor CSV",
+                        onClick = {
+                            activeSheet = null
+                            showProfileDialog = true
+                        },
+                        testTag = "quick_chooser_backup"
                     )
                     QuickAddOptionCard(
                         icon = Icons.Rounded.AlarmAdd,
@@ -612,6 +693,7 @@ fun SakuHariApp(
                 canScheduleExactAlarm = canExactAlarm,
                 deviceCalendarEventCount = deviceCalendarEvents.size,
                 upcomingAlarms = upcomingAlarms,
+                localDataSummaryText = localDataSummaryText,
                 onDismiss = { activeSheet = null },
                 onSelectThemeMode = { prefsStore.setThemeMode(it) },
                 onToggleDynamicColor = { prefsStore.setUseDynamicColor(it) },
@@ -665,7 +747,10 @@ fun SakuHariApp(
                             if (sent) "Notifikasi uji alarm dikirim!" else "Gagal mengirim notifikasi; cek izin."
                         )
                     }
-                }
+                },
+                onExportBackupJson = { launchExportJson() },
+                onImportBackupJson = { launchImportJson() },
+                onExportTransactionsCsv = { launchExportCsv() }
             )
         }
 
@@ -786,48 +871,25 @@ fun SakuHariApp(
         null -> Unit
     }
 
+    // Local Profile & File Backup Dialog (replaces Firebase Auth sign-out dialog)
     if (showProfileDialog) {
+        var nameInput by remember(showProfileDialog, profileName) { mutableStateOf(profileName) }
         AlertDialog(
             onDismissRequest = { showProfileDialog = false },
-            title = { Text("Akun SakuHari") },
+            title = { Text("Profil & Backup Data") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            if (user.photoUrl != null) {
-                                AsyncImage(
-                                    model = user.photoUrl.toString(),
-                                    contentDescription = stringResource(R.string.cd_profile),
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = (user.displayName?.firstOrNull() ?: 'S').uppercase(),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = user.displayName ?: "Pengguna SakuHari",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = user.email ?: "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it.take(40) },
+                        label = { Text("Nama Panggilan") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_name_input")
+                    )
+
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
@@ -839,19 +901,69 @@ fun SakuHariApp(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.CloudDone,
+                                imageVector = Icons.Rounded.Smartphone,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Sinkronisasi cloud aktif",
-                                style = MaterialTheme.typography.labelLarge,
+                                text = "Mode Offline • $localDataSummaryText",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                showProfileDialog = false
+                                launchExportJson()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dialog_export_json_button")
+                        ) {
+                            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Ekspor", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showProfileDialog = false
+                                launchImportJson()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dialog_import_json_button")
+                        ) {
+                            Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Impor", maxLines = 1)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showProfileDialog = false
+                            launchExportCsv()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialog_export_csv_button")
+                    ) {
+                        Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Ekspor Transaksi (CSV)")
+                    }
+
                     OutlinedButton(
                         onClick = {
                             showProfileDialog = false
@@ -867,25 +979,129 @@ fun SakuHariApp(
                 }
             },
             confirmButton = {
-                OutlinedButton(
+                Button(
                     onClick = {
+                        prefsStore.setProfileName(nameInput)
                         showProfileDialog = false
-                        signOutUser(credentialManager, scope)
+                        agendaViewModel.emitMessage("Profil disimpan")
                     },
-                    modifier = Modifier.testTag("sign_out_button")
+                    modifier = Modifier.testTag("save_profile_name_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Logout,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_sign_out))
+                    Text("Simpan Nama")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showProfileDialog = false }) {
                     Text("Tutup")
+                }
+            }
+        )
+    }
+
+    // Import Confirmation & Mode Chooser Dialog
+    val payloadToImport = pendingImportPayload
+    if (payloadToImport != null) {
+        AlertDialog(
+            onDismissRequest = { pendingImportPayload = null },
+            title = { Text("Konfirmasi Impor File") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "File backup SakuHari valid dan siap diimpor:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "• ${payloadToImport.snapshot.wallets.size} Dompet",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Text(
+                                text = "• ${payloadToImport.snapshot.transactions.size} Transaksi",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Text(
+                                text = "• ${payloadToImport.snapshot.budgets.size} Anggaran Bulanan",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Text(
+                                text = "• ${payloadToImport.snapshot.tasks.size} Tugas & Jadwal",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Pilih cara impor: \"Gabungkan\" menambahkan data tanpa menghapus data sekarang, sedangkan \"Timpa Semua\" mengganti seluruh data dengan isi file backup.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val target = payloadToImport
+                                pendingImportPayload = null
+                                scope.launch {
+                                    val summary = DataBackupManager.applyBackup(
+                                        context = context,
+                                        payload = target,
+                                        mode = BackupImportMode.MERGE,
+                                        localStore = localStore,
+                                        prefsStore = prefsStore
+                                    )
+                                    agendaViewModel.emitMessage(
+                                        "Data digabungkan (${summary.transactionsCount} transaksi, ${summary.tasksCount} agenda)"
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("import_mode_merge_button")
+                        ) {
+                            Text("Gabungkan", fontWeight = FontWeight.SemiBold)
+                        }
+                        Button(
+                            onClick = {
+                                val target = payloadToImport
+                                pendingImportPayload = null
+                                scope.launch {
+                                    val summary = DataBackupManager.applyBackup(
+                                        context = context,
+                                        payload = target,
+                                        mode = BackupImportMode.REPLACE,
+                                        localStore = localStore,
+                                        prefsStore = prefsStore
+                                    )
+                                    agendaViewModel.emitMessage(
+                                        "Backup dipulihkan (${summary.walletsCount} dompet, ${summary.transactionsCount} transaksi, ${summary.tasksCount} agenda)"
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("import_mode_replace_button")
+                        ) {
+                            Text("Timpa Semua")
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pendingImportPayload = null }) {
+                    Text("Batal")
                 }
             }
         )

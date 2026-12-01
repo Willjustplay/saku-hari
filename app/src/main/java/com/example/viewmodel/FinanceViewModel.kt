@@ -3,7 +3,6 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.AppCategories
 import com.example.data.FinanceRepository
 import com.example.data.FinanceTransaction
 import com.example.data.Formatters
@@ -12,8 +11,6 @@ import com.example.data.TransactionType
 import com.example.data.UiState
 import com.example.data.Wallet
 import com.example.data.WalletType
-import com.example.data.friendlyFirestoreErrorMessage
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,8 +85,7 @@ data class FinanceDashboardSummary(
 )
 
 class FinanceViewModel(
-    private val repository: FinanceRepository,
-    private val currentUserId: String
+    private val repository: FinanceRepository
 ) : ViewModel() {
 
     private val _uiMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -106,18 +102,16 @@ class FinanceViewModel(
 
     init {
         viewModelScope.launch {
-            repository.ensureDefaultWalletsIfEmpty(currentUserId)
+            repository.ensureDefaultWalletsIfEmpty()
         }
     }
 
-    val walletsState: StateFlow<UiState<List<Wallet>>> = repository.observeWallets(currentUserId)
+    val walletsState: StateFlow<UiState<List<Wallet>>> = repository.observeWallets()
         .map<List<Wallet>, UiState<List<Wallet>>> { UiState.Success(it) }
         .catch { error ->
-            val firestoreError = unwrapFirestoreError(error)
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing wallets", rootError)
-            emit(UiState.Error(friendlyFirestoreErrorMessage(rootError)))
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing wallets", error)
+            emit(UiState.Error(error.localizedMessage ?: "Gagal memuat dompet."))
         }
         .stateIn(
             scope = viewModelScope,
@@ -126,14 +120,12 @@ class FinanceViewModel(
         )
 
     val transactionsState: StateFlow<UiState<List<FinanceTransaction>>> =
-        repository.observeTransactions(currentUserId)
+        repository.observeTransactions()
             .map<List<FinanceTransaction>, UiState<List<FinanceTransaction>>> { UiState.Success(it) }
             .catch { error ->
-                val firestoreError = unwrapFirestoreError(error)
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing transactions", rootError)
-                emit(UiState.Error(friendlyFirestoreErrorMessage(rootError)))
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing transactions", error)
+                emit(UiState.Error(error.localizedMessage ?: "Gagal memuat transaksi."))
             }
             .stateIn(
                 scope = viewModelScope,
@@ -142,14 +134,12 @@ class FinanceViewModel(
             )
 
     val budgetsState: StateFlow<UiState<List<MonthlyBudget>>> =
-        repository.observeBudgets(currentUserId)
+        repository.observeBudgets()
             .map<List<MonthlyBudget>, UiState<List<MonthlyBudget>>> { UiState.Success(it) }
             .catch { error ->
-                val firestoreError = unwrapFirestoreError(error)
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing budgets", rootError)
-                emit(UiState.Error(friendlyFirestoreErrorMessage(rootError)))
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing budgets", error)
+                emit(UiState.Error(error.localizedMessage ?: "Gagal memuat anggaran."))
             }
             .stateIn(
                 scope = viewModelScope,
@@ -283,16 +273,16 @@ class FinanceViewModel(
         viewModelScope.launch {
             _isSaving.value = true
             val result = if (existingId.isNullOrBlank()) {
-                repository.createWallet(currentUserId, name, type, balance, colorHex)
+                repository.createWallet(name, type, balance, colorHex)
             } else {
-                repository.updateWallet(currentUserId, existingId, name, type, balance, colorHex)
+                repository.updateWallet(existingId, name, type, balance, colorHex)
             }
             _isSaving.value = false
             result.onSuccess {
                 _uiMessage.tryEmit(if (existingId == null) "Dompet berhasil ditambahkan" else "Dompet diperbarui")
                 onComplete()
             }.onFailure { err ->
-                _uiMessage.tryEmit(friendlyFirestoreErrorMessage(err))
+                _uiMessage.tryEmit(err.localizedMessage ?: "Gagal menyimpan dompet.")
             }
         }
     }
@@ -300,7 +290,7 @@ class FinanceViewModel(
     fun deleteWallet(walletId: String, onComplete: () -> Unit) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.deleteWallet(currentUserId, walletId)
+            val result = repository.deleteWallet(walletId)
             _isSaving.value = false
             result.onSuccess {
                 if (_filterState.value.walletIdFilter == walletId) {
@@ -309,7 +299,7 @@ class FinanceViewModel(
                 _uiMessage.tryEmit("Dompet dihapus")
                 onComplete()
             }.onFailure { err ->
-                _uiMessage.tryEmit(friendlyFirestoreErrorMessage(err))
+                _uiMessage.tryEmit(err.localizedMessage ?: "Gagal menghapus dompet.")
             }
         }
     }
@@ -329,7 +319,6 @@ class FinanceViewModel(
             _isSaving.value = true
             val result = if (existingTx == null) {
                 repository.addTransaction(
-                    userId = currentUserId,
                     type = type,
                     amount = amount,
                     category = category,
@@ -340,7 +329,6 @@ class FinanceViewModel(
                 )
             } else {
                 repository.updateTransaction(
-                    userId = currentUserId,
                     oldTx = existingTx,
                     newType = type,
                     newAmount = amount,
@@ -356,7 +344,7 @@ class FinanceViewModel(
                 _uiMessage.tryEmit(if (existingTx == null) "Transaksi dicatat" else "Transaksi diperbarui")
                 onComplete()
             }.onFailure { err ->
-                _uiMessage.tryEmit(friendlyFirestoreErrorMessage(err))
+                _uiMessage.tryEmit(err.localizedMessage ?: "Gagal menyimpan transaksi.")
             }
         }
     }
@@ -364,13 +352,13 @@ class FinanceViewModel(
     fun deleteTransaction(tx: FinanceTransaction, onComplete: () -> Unit) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.deleteTransaction(currentUserId, tx)
+            val result = repository.deleteTransaction(tx)
             _isSaving.value = false
             result.onSuccess {
                 _uiMessage.tryEmit("Transaksi dihapus & saldo disesuaikan")
                 onComplete()
             }.onFailure { err ->
-                _uiMessage.tryEmit(friendlyFirestoreErrorMessage(err))
+                _uiMessage.tryEmit(err.localizedMessage ?: "Gagal menghapus transaksi.")
             }
         }
     }
@@ -383,13 +371,13 @@ class FinanceViewModel(
     ) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.upsertBudget(currentUserId, monthKey, category, limitAmount)
+            val result = repository.upsertBudget(monthKey, category, limitAmount)
             _isSaving.value = false
             result.onSuccess {
                 _uiMessage.tryEmit("Anggaran $category disimpan")
                 onComplete()
             }.onFailure { err ->
-                _uiMessage.tryEmit(friendlyFirestoreErrorMessage(err))
+                _uiMessage.tryEmit(err.localizedMessage ?: "Gagal menyimpan anggaran.")
             }
         }
     }
@@ -397,13 +385,13 @@ class FinanceViewModel(
     fun deleteBudget(budgetId: String, onComplete: () -> Unit) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.deleteBudget(currentUserId, budgetId)
+            val result = repository.deleteBudget(budgetId)
             _isSaving.value = false
             result.onSuccess {
                 _uiMessage.tryEmit("Anggaran dihapus")
                 onComplete()
             }.onFailure { err ->
-                _uiMessage.tryEmit(friendlyFirestoreErrorMessage(err))
+                _uiMessage.tryEmit(err.localizedMessage ?: "Gagal menghapus anggaran.")
             }
         }
     }
@@ -468,11 +456,6 @@ class FinanceViewModel(
             budgetProgress = budgetProgress
         )
     }
-
-    private fun unwrapFirestoreError(error: Throwable): FirebaseFirestoreException? =
-        generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
 
     private companion object {
         const val TAG = "FinanceVM"

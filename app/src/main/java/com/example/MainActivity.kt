@@ -7,22 +7,16 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.authStateFlow
 import com.example.integration.AlarmIntegrationManager
 import com.example.integration.AppThemeMode
 import com.example.integration.IntegrationPrefsStore
 import com.example.ui.AppTab
-import com.example.ui.AuthScreen
 import com.example.ui.SakuHariApp
 import com.example.ui.theme.SakuHariTheme
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 
 class MainActivity : ComponentActivity() {
     private val pendingTabState = mutableStateOf<AppTab?>(null)
@@ -69,7 +63,7 @@ class MainActivity : ComponentActivity() {
                 themeMode = appearance.themeMode,
                 dynamicColor = appearance.useDynamicColor
             ) {
-                AppRoot(
+                SakuHariApp(
                     requestedTab = pendingTabState.value,
                     onRequestedTabConsumed = { pendingTabState.value = null }
                 )
@@ -91,27 +85,6 @@ class MainActivity : ComponentActivity() {
             "REPORTS" -> AppTab.REPORTS
             "HOME" -> AppTab.HOME
             else -> null
-        }
-    }
-}
-
-@Composable
-private fun AppRoot(
-    requestedTab: AppTab?,
-    onRequestedTabConsumed: () -> Unit
-) {
-    val auth = Firebase.auth
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = {})
-    } else {
-        key(user.uid) {
-            SakuHariApp(
-                user = user,
-                requestedTab = requestedTab,
-                onRequestedTabConsumed = onRequestedTabConsumed
-            )
         }
     }
 }

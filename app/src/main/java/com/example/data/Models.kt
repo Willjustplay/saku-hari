@@ -1,6 +1,5 @@
 package com.example.data
 
-import androidx.annotation.Keep
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
@@ -20,10 +19,6 @@ import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -63,24 +58,20 @@ enum class TaskPriority(val label: String, val sortOrder: Int) {
     }
 }
 
-@Keep
-@IgnoreExtraProperties
 data class Wallet(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val name: String = "",
     val type: String = WalletType.CASH.name,
     val balance: Long = 0L,
     val colorHex: String = "#0F6A53",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
 ) {
     val walletType: WalletType get() = WalletType.fromRaw(type)
 }
 
-@Keep
-@IgnoreExtraProperties
 data class FinanceTransaction(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val type: String = TransactionType.EXPENSE.name,
     val amount: Long = 0L,
     val category: String = "Makanan",
@@ -90,27 +81,23 @@ data class FinanceTransaction(
     val dateKey: String = "",
     val monthKey: String = "",
     val timeLabel: String = "00:00",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
 ) {
     val transactionType: TransactionType get() = TransactionType.fromRaw(type)
 }
 
-@Keep
-@IgnoreExtraProperties
 data class MonthlyBudget(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val monthKey: String = "",
     val category: String = "",
     val limitAmount: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
 )
 
-@Keep
-@IgnoreExtraProperties
 data class AgendaItem(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val title: String = "",
     val notes: String = "",
     val dateKey: String = "",
@@ -119,8 +106,8 @@ data class AgendaItem(
     val priority: String = TaskPriority.MEDIUM.name,
     val category: String = "Pribadi",
     val completed: Boolean = false,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
 ) {
     val taskPriority: TaskPriority get() = TaskPriority.fromRaw(priority)
     val hasScheduleTime: Boolean get() = !startTime.isNullOrBlank()

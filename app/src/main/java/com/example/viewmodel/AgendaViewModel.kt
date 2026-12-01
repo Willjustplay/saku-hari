@@ -9,14 +9,12 @@ import com.example.data.AgendaRepository
 import com.example.data.Formatters
 import com.example.data.TaskPriority
 import com.example.data.UiState
-import com.example.data.friendlyFirestoreErrorMessage
 import com.example.integration.AgendaLocalMeta
 import com.example.integration.AlarmIntegrationManager
 import com.example.integration.CalendarIntegrationManager
 import com.example.integration.DeviceCalendarEvent
 import com.example.integration.IntegrationPrefsStore
 import com.example.integration.IntegrationSettings
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,7 +70,6 @@ data class TodayAgendaSummary(
 
 class AgendaViewModel(
     private val repository: AgendaRepository,
-    private val currentUserId: String,
     appContext: Context
 ) : ViewModel() {
 
@@ -106,16 +103,12 @@ class AgendaViewModel(
     val integrationSettings: StateFlow<IntegrationSettings> = prefsStore.settings
     val agendaMetaMap: StateFlow<Map<String, AgendaLocalMeta>> = prefsStore.agendaMetaMap
 
-    val tasksState: StateFlow<UiState<List<AgendaItem>>> = repository.observeTasks(currentUserId)
+    val tasksState: StateFlow<UiState<List<AgendaItem>>> = repository.observeTasks()
         .map<List<AgendaItem>, UiState<List<AgendaItem>>> { UiState.Success(it) }
         .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing tasks", rootError)
-            emit(UiState.Error(friendlyFirestoreErrorMessage(rootError)))
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing tasks", error)
+            emit(UiState.Error(error.localizedMessage ?: "Gagal memuat agenda."))
         }
         .stateIn(
             scope = viewModelScope,
@@ -169,7 +162,7 @@ class AgendaViewModel(
             .sortedWith(
                 compareBy<AgendaItem> { it.completed }
                     .thenBy { it.taskPriority.sortOrder }
-                    .thenByDescending { it.createdAt?.seconds ?: 0L }
+                    .thenByDescending { it.createdAtMillis }
             )
 
         val visibleDeviceEvents = if (settings.showDeviceCalendarEvents) deviceEvents else emptyList()
@@ -377,7 +370,6 @@ class AgendaViewModel(
 
             val saveResult: Result<String> = if (existingItem == null) {
                 repository.addTask(
-                    userId = currentUserId,
                     title = title,
                     notes = notes,
                     dateKey = dateKey,
@@ -388,7 +380,6 @@ class AgendaViewModel(
                 )
             } else {
                 repository.updateTask(
-                    userId = currentUserId,
                     taskId = existingItem.id,
                     title = title,
                     notes = notes,
@@ -404,7 +395,6 @@ class AgendaViewModel(
             saveResult.onSuccess { taskId ->
                 val statusExtras = mutableListOf<String>()
 
-                // Handle Android Calendar two-way sync
                 var syncedEventId = existingMeta?.calendarEventId
                 if (syncToCalendar) {
                     if (CalendarIntegrationManager.hasWriteCalendarPermission(context)) {
@@ -448,7 +438,6 @@ class AgendaViewModel(
                 )
                 prefsStore.saveAgendaMeta(newMeta)
 
-                // Handle AlarmManager scheduling
                 if (alarmEnabled && existingItem?.completed != true) {
                     val alarmResult = AlarmIntegrationManager.scheduleAgendaAlarm(
                         context = context,
@@ -476,7 +465,7 @@ class AgendaViewModel(
                 onComplete()
             }.onFailure { err ->
                 _isSaving.value = false
-                _uiMessage.tryEmit(friendlyFirestoreErrorMessage(err))
+                _uiMessage.tryEmit(err.localizedMessage ?: "Gagal menyimpan agenda.")
             }
         }
     }
@@ -484,7 +473,7 @@ class AgendaViewModel(
     fun toggleCompleted(item: AgendaItem) {
         viewModelScope.launch {
             val nextState = !item.completed
-            repository.toggleCompleted(currentUserId, item.id, nextState)
+            repository.toggleCompleted(item.id, nextState)
                 .onSuccess {
                     val meta = prefsStore.getAgendaMeta(item.id)
                     if (meta != null && meta.alarmEnabled) {
@@ -504,7 +493,7 @@ class AgendaViewModel(
                     }
                 }
                 .onFailure { err ->
-                    _uiMessage.tryEmit(friendlyFirestoreErrorMessage(err))
+                    _uiMessage.tryEmit(err.localizedMessage ?: "Gagal memperbarui status tugas.")
                 }
         }
     }
@@ -556,7 +545,6 @@ class AgendaViewModel(
         viewModelScope.launch {
             _isSaving.value = true
             val result = repository.addTask(
-                userId = currentUserId,
                 title = event.title.take(120),
                 notes = event.description.ifBlank { "Diimpor dari ${event.calendarName}" }.take(400),
                 dateKey = event.dateKey,
@@ -582,7 +570,7 @@ class AgendaViewModel(
                 refreshDeviceCalendar()
                 _uiMessage.tryEmit("\"${event.title}\" diimpor ke Agenda SakuHari")
             }.onFailure { err ->
-                _uiMessage.tryEmit(friendlyFirestoreErrorMessage(err))
+                _uiMessage.tryEmit(err.localizedMessage ?: "Gagal mengimpor acara kalender.")
             }
         }
     }
@@ -591,7 +579,7 @@ class AgendaViewModel(
         viewModelScope.launch {
             _isSaving.value = true
             val existingMeta = prefsStore.getAgendaMeta(taskId)
-            val result = repository.deleteTask(currentUserId, taskId)
+            val result = repository.deleteTask(taskId)
             _isSaving.value = false
             result.onSuccess {
                 AlarmIntegrationManager.cancelAgendaAlarm(context, taskId)
@@ -604,7 +592,7 @@ class AgendaViewModel(
                 _uiMessage.tryEmit("Agenda dihapus")
                 onComplete()
             }.onFailure { err ->
-                _uiMessage.tryEmit(friendlyFirestoreErrorMessage(err))
+                _uiMessage.tryEmit(err.localizedMessage ?: "Gagal menghapus agenda.")
             }
         }
     }

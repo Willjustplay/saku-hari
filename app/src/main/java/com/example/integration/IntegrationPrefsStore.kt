@@ -57,6 +57,9 @@ class IntegrationPrefsStore private constructor(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    private val _profileName = MutableStateFlow(loadProfileName())
+    val profileName: StateFlow<String> = _profileName.asStateFlow()
+
     private val _appearance = MutableStateFlow(loadAppearance())
     val appearance: StateFlow<AppAppearanceSettings> = _appearance.asStateFlow()
 
@@ -65,6 +68,12 @@ class IntegrationPrefsStore private constructor(context: Context) {
 
     private val _agendaMetaMap = MutableStateFlow(loadAllAgendaMeta())
     val agendaMetaMap: StateFlow<Map<String, AgendaLocalMeta>> = _agendaMetaMap.asStateFlow()
+
+    fun setProfileName(name: String) {
+        val clean = name.trim().take(40).ifBlank { DEFAULT_PROFILE_NAME }
+        prefs.edit().putString(KEY_PROFILE_NAME, clean).apply()
+        _profileName.value = clean
+    }
 
     fun setThemeMode(mode: AppThemeMode) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
@@ -146,6 +155,23 @@ class IntegrationPrefsStore private constructor(context: Context) {
         _agendaMetaMap.value = updated
     }
 
+    fun replaceAgendaMetaMap(newMap: Map<String, AgendaLocalMeta>) {
+        persistAgendaMetaMap(newMap)
+        _agendaMetaMap.value = newMap.toMap()
+    }
+
+    fun mergeAgendaMetaMap(incoming: Map<String, AgendaLocalMeta>) {
+        if (incoming.isEmpty()) return
+        val merged = _agendaMetaMap.value.toMutableMap().apply {
+            putAll(incoming)
+        }
+        persistAgendaMetaMap(merged)
+        _agendaMetaMap.value = merged
+    }
+
+    private fun loadProfileName(): String =
+        prefs.getString(KEY_PROFILE_NAME, DEFAULT_PROFILE_NAME)?.trim().orEmpty().ifBlank { DEFAULT_PROFILE_NAME }
+
     private fun loadAppearance(): AppAppearanceSettings = AppAppearanceSettings(
         themeMode = AppThemeMode.fromRaw(prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name)),
         useDynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, false),
@@ -213,6 +239,8 @@ class IntegrationPrefsStore private constructor(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "sakuhari_integrations"
+        private const val DEFAULT_PROFILE_NAME = "Sahabat"
+        private const val KEY_PROFILE_NAME = "profile_name"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_DYNAMIC_COLOR = "use_dynamic_color"
         private const val KEY_HIDE_BALANCE = "hide_balance"

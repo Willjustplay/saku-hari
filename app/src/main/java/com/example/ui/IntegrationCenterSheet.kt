@@ -31,12 +31,17 @@ import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -79,6 +84,7 @@ fun IntegrationCenterSheet(
     canScheduleExactAlarm: Boolean,
     deviceCalendarEventCount: Int,
     upcomingAlarms: List<UpcomingAlarmInfo>,
+    localDataSummaryText: String,
     onDismiss: () -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
@@ -93,7 +99,10 @@ fun IntegrationCenterSheet(
     onOpenSystemClockForDailyFinance: () -> Unit,
     onCancelTaskAlarm: (taskId: String) -> Unit,
     onSendTaskToSystemClock: (UpcomingAlarmInfo) -> Unit,
-    onTestAlarmNotification: () -> Unit
+    onTestAlarmNotification: () -> Unit,
+    onExportBackupJson: () -> Unit,
+    onImportBackupJson: () -> Unit,
+    onExportTransactionsCsv: () -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -115,15 +124,67 @@ fun IntegrationCenterSheet(
             // Sheet Title
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Kalender, Alarm & Tampilan",
+                    text = "Kalender, Alarm & Data",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Kelola koneksi kalender perangkat, pengingat alarm, dan tema dinamis SakuHari.",
+                    text = "Kelola ekspor/impor file backup, koneksi kalender perangkat, pengingat alarm, dan tema dinamis.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            // 0. File Backup Import & Export Section
+            IntegrationSectionCard(
+                icon = Icons.Rounded.FolderZip,
+                title = "Impor & Ekspor File",
+                statusLabel = "Offline",
+                statusPositive = true
+            ) {
+                Text(
+                    text = localDataSummaryText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onExportBackupJson,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("export_backup_json_button")
+                    ) {
+                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Ekspor JSON", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onImportBackupJson,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("import_backup_json_button")
+                    ) {
+                        Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Impor JSON", maxLines = 1)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onExportTransactionsCsv,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("export_transactions_csv_button")
+                ) {
+                    Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Ekspor Riwayat Transaksi ke Excel / CSV")
+                }
             }
 
             // 1. Dynamic Appearance Section
