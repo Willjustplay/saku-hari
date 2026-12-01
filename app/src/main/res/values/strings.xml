@@ -27,4 +27,16 @@
     <string name="cd_clear_search">Hapus pencarian</string>
     <string name="cd_edit_wallet">Edit dompet</string>
     <string name="cd_toggle_task">Tandai tugas selesai</string>
+    <string name="cd_toggle_balance">Sembunyikan atau tampilkan saldo</string>
+    <string name="cd_open_integrations">Buka pengaturan kalender, alarm, dan tampilan</string>
+    <string name="cd_toggle_theme">Ubah tema tampilan</string>
+    <string name="cd_toggle_calendar_view">Ganti tampilan kalender bulanan atau mingguan</string>
+    <string name="cd_set_clock_alarm">Setel di aplikasi Jam Alarm HP</string>
+    <string name="cd_open_calendar_app">Buka di aplikasi Kalender</string>
+    <string name="channel_alarm_name">Alarm Agenda SakuHari</string>
+    <string name="channel_alarm_desc">Alarm berdering dengan getar untuk jadwal dan tugas penting</string>
+    <string name="channel_reminder_name">Pengingat SakuHari</string>
+    <string name="channel_reminder_desc">Pengingat lembut untuk agenda dan pencatatan keuangan harian</string>
+    <string name="action_snooze_10">Tunda 10 Mnt</string>
+    <string name="action_dismiss_alarm">Matikan</string>
 </resources>

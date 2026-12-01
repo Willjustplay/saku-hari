@@ -190,4 +190,103 @@ object Formatters {
             fallback
         }
     }
+
+    /**
+     * Returns Monday-first calendar cells for a given YYYY-MM monthKey.
+     * Leading/trailing slots outside the month are null.
+     */
+    fun monthDaysGrid(monthKey: String): List<String?> {
+        val parts = monthKey.split("-")
+        val year = parts.getOrNull(0)?.toIntOrNull() ?: return emptyList()
+        val month = (parts.getOrNull(1)?.toIntOrNull() ?: return emptyList()) - 1
+        if (month !in 0..11) return emptyList()
+
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month)
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        // Calendar.DAY_OF_WEEK: SUNDAY=1, MONDAY=2..SATURDAY=7 -> Monday-first index 0..6
+        val firstDayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
+        val leadingNulls = if (firstDayOfWeek == Calendar.SUNDAY) 6 else firstDayOfWeek - Calendar.MONDAY
+
+        val result = mutableListOf<String?>()
+        repeat(leadingNulls) { result.add(null) }
+        for (day in 1..daysInMonth) {
+            result.add(String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, day))
+        }
+        while (result.size % 7 != 0) {
+            result.add(null)
+        }
+        return result
+    }
+
+    fun monthRangeDateKeys(monthKey: String): Pair<String, String> {
+        val parts = monthKey.split("-")
+        val year = parts.getOrNull(0)?.toIntOrNull() ?: Calendar.getInstance().get(Calendar.YEAR)
+        val month = ((parts.getOrNull(1)?.toIntOrNull() ?: 1) - 1).coerceIn(0, 11)
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month)
+            set(Calendar.DAY_OF_MONTH, 1)
+        }
+        val maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val start = String.format(Locale.US, "%04d-%02d-01", year, month + 1)
+        val end = String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, maxDay)
+        return start to end
+    }
+
+    fun parseTimeMinutes(timeLabel: String?): Int? {
+        if (timeLabel.isNullOrBlank()) return null
+        val parts = timeLabel.trim().split(":")
+        if (parts.size != 2) return null
+        val hour = parts[0].toIntOrNull() ?: return null
+        val minute = parts[1].toIntOrNull() ?: return null
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return hour * 60 + minute
+    }
+
+    fun formatTimeFromMinutes(totalMinutes: Int): String {
+        val normalized = ((totalMinutes % 1440) + 1440) % 1440
+        val h = normalized / 60
+        val m = normalized % 60
+        return String.format(Locale.US, "%02d:%02d", h, m)
+    }
+
+    fun dateKeyToEpochMillis(
+        dateKey: String,
+        timeLabel: String? = null,
+        utc: Boolean = false
+    ): Long? {
+        val parts = dateKey.split("-")
+        if (parts.size != 3) return null
+        val year = parts[0].toIntOrNull() ?: return null
+        val month = parts[1].toIntOrNull() ?: return null
+        val day = parts[2].toIntOrNull() ?: return null
+        val timeMinutes = parseTimeMinutes(timeLabel)
+        val hour = if (timeMinutes != null) timeMinutes / 60 else 0
+        val minute = if (timeMinutes != null) timeMinutes % 60 else 0
+        val tz = if (utc) java.util.TimeZone.getTimeZone("UTC") else java.util.TimeZone.getDefault()
+        return Calendar.getInstance(tz).apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month - 1)
+            set(Calendar.DAY_OF_MONTH, day)
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun formatClockFromCalendar(cal: Calendar): String = String.format(
+        Locale.US,
+        "%02d:%02d",
+        cal.get(Calendar.HOUR_OF_DAY),
+        cal.get(Calendar.MINUTE)
+    )
 }

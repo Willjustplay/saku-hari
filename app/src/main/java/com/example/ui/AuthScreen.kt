@@ -194,7 +194,7 @@ fun AuthScreen(
                 ) {
                     FeaturePill(Icons.Rounded.AccountBalanceWallet, "Multi-Dompet")
                     FeaturePill(Icons.Rounded.PieChart, "Anggaran & Grafik")
-                    FeaturePill(Icons.Rounded.CalendarMonth, "Tugas & Jadwal")
+                    FeaturePill(Icons.Rounded.CalendarMonth, "Kalender & Alarm")
                 }
             }
 

@@ -17,12 +17,19 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.AlarmAdd
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -40,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +64,9 @@ import com.example.data.AgendaItem
 import com.example.data.AppCategories
 import com.example.data.Formatters
 import com.example.data.TaskPriority
+import com.example.integration.AgendaLocalMeta
+import com.example.integration.AlarmIntegrationManager
+import com.example.integration.CalendarIntegrationManager
 import java.util.Calendar
 import java.util.Locale
 
@@ -62,9 +74,15 @@ import java.util.Locale
 @Composable
 fun AgendaEditorSheet(
     existingItem: AgendaItem?,
+    existingMeta: AgendaLocalMeta?,
     defaultDateKey: String,
+    defaultSyncToCalendar: Boolean,
+    hasCalendarWritePermission: Boolean,
     isSaving: Boolean,
     onDismiss: () -> Unit,
+    onRequestCalendarPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onFeedbackMessage: (String) -> Unit,
     onSave: (
         title: String,
         notes: String,
@@ -72,7 +90,12 @@ fun AgendaEditorSheet(
         startTime: String?,
         endTime: String?,
         priority: TaskPriority,
-        category: String
+        category: String,
+        alarmEnabled: Boolean,
+        alarmOffsetMinutes: Int,
+        customAlarmTime: String?,
+        loudAlarm: Boolean,
+        syncToCalendar: Boolean
     ) -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
@@ -93,6 +116,27 @@ fun AgendaEditorSheet(
     var category by remember(existingItem) {
         mutableStateOf(existingItem?.category ?: AppCategories.taskCategories.first())
     }
+
+    // Alarm & Calendar integration states
+    var alarmEnabled by remember(existingItem, existingMeta) {
+        mutableStateOf(existingMeta?.alarmEnabled ?: false)
+    }
+    var alarmOffsetMinutes by remember(existingItem, existingMeta) {
+        mutableIntStateOf(existingMeta?.alarmOffsetMinutes ?: 0)
+    }
+    var customAlarmTime by remember(existingItem, existingMeta) {
+        mutableStateOf(existingMeta?.customAlarmTime ?: "08:00")
+    }
+    var loudAlarm by remember(existingItem, existingMeta) {
+        mutableStateOf(existingMeta?.loudAlarm ?: true)
+    }
+    var syncToCalendar by remember(existingItem, existingMeta, defaultSyncToCalendar) {
+        mutableStateOf(
+            existingMeta?.calendarSyncEnabled
+                ?: (existingItem == null && defaultSyncToCalendar && hasCalendarWritePermission)
+        )
+    }
+
     var validationError by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
@@ -271,6 +315,253 @@ fun AgendaEditorSheet(
                 }
             }
 
+            // Alarm & Reminder Integration Card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (alarmEnabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(
+                    1.dp,
+                    if (alarmEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Alarm,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Alarm & Pengingat",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (alarmEnabled) {
+                                        val (h, m) = AlarmIntegrationManager.extractAlarmHourMinute(
+                                            startTime = if (hasTime) startTime else null,
+                                            customAlarmTime = customAlarmTime,
+                                            offsetMinutes = alarmOffsetMinutes
+                                        )
+                                        "Berdering pukul ${AlarmIntegrationManager.formatHourMinute(h, m)}"
+                                    } else {
+                                        "Setel pengingat otomatis di perangkat"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = alarmEnabled,
+                            onCheckedChange = { checked ->
+                                alarmEnabled = checked
+                                if (checked && !AlarmIntegrationManager.hasNotificationPermission(context)) {
+                                    onRequestNotificationPermission()
+                                }
+                            },
+                            modifier = Modifier.testTag("agenda_alarm_switch")
+                        )
+                    }
+
+                    AnimatedVisibility(visible = alarmEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (hasTime) {
+                                Text(
+                                    text = "Waktu Pengingat",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(AlarmIntegrationManager.leadTimeOptions) { (minutes, label) ->
+                                        FilterChip(
+                                            selected = alarmOffsetMinutes == minutes,
+                                            onClick = { alarmOffsetMinutes = minutes },
+                                            label = { Text(label) },
+                                            modifier = Modifier.testTag("alarm_offset_$minutes")
+                                        )
+                                    }
+                                }
+                            } else {
+                                TimePickerTile(
+                                    label = "Jam Alarm Pengingat",
+                                    value = customAlarmTime,
+                                    onClick = {
+                                        val parts = customAlarmTime.split(":")
+                                        TimePickerDialog(
+                                            context,
+                                            { _, h, m ->
+                                                customAlarmTime = String.format(Locale.US, "%02d:%02d", h, m)
+                                            },
+                                            parts.getOrNull(0)?.toIntOrNull() ?: 8,
+                                            parts.getOrNull(1)?.toIntOrNull() ?: 0,
+                                            true
+                                        ).show()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("agenda_custom_alarm_time_picker")
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NotificationsActive,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (loudAlarm) "Mode Alarm Berdering & Getar" else "Mode Notifikasi Lembut",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Switch(
+                                    checked = loudAlarm,
+                                    onCheckedChange = { loudAlarm = it },
+                                    modifier = Modifier.testTag("agenda_loud_alarm_switch")
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val (h, m) = AlarmIntegrationManager.extractAlarmHourMinute(
+                                        startTime = if (hasTime) startTime else null,
+                                        customAlarmTime = customAlarmTime,
+                                        offsetMinutes = alarmOffsetMinutes
+                                    )
+                                    val opened = AlarmIntegrationManager.openSystemClockAlarm(
+                                        context = context,
+                                        hour = h,
+                                        minute = m,
+                                        message = title.trim().ifBlank { "Agenda SakuHari" }
+                                    )
+                                    if (!opened) {
+                                        onFeedbackMessage("Aplikasi Jam Alarm perangkat tidak ditemukan.")
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("agenda_open_system_clock_button")
+                            ) {
+                                Icon(Icons.Rounded.AlarmAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Setel juga di Jam Alarm HP")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Device Calendar Sync Card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (syncToCalendar) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Sinkronkan ke Kalender HP",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (hasCalendarWritePermission) {
+                                        "Simpan otomatis ke Google / Kalender perangkat"
+                                    } else {
+                                        "Aktifkan izin kalender atau buka langsung di aplikasi Kalender"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = syncToCalendar,
+                            onCheckedChange = { checked ->
+                                syncToCalendar = checked
+                                if (checked && !hasCalendarWritePermission) {
+                                    onRequestCalendarPermission()
+                                }
+                            },
+                            modifier = Modifier.testTag("agenda_calendar_sync_switch")
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val opened = CalendarIntegrationManager.launchInsertEvent(
+                                context = context,
+                                title = title.trim().ifBlank { "Agenda SakuHari" },
+                                notes = notes,
+                                dateKey = dateKey,
+                                startTime = if (hasTime) startTime else null,
+                                endTime = if (hasTime) endTime else null,
+                                category = category
+                            )
+                            if (!opened) {
+                                onFeedbackMessage("Aplikasi Kalender perangkat tidak ditemukan.")
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("agenda_open_calendar_intent_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Buka / Tambah di Aplikasi Kalender")
+                    }
+                }
+            }
+
             // Priority selector
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Prioritas", style = MaterialTheme.typography.titleSmall)
@@ -347,7 +638,12 @@ fun AgendaEditorSheet(
                             if (hasTime) startTime else null,
                             if (hasTime) endTime else null,
                             priority,
-                            category
+                            category,
+                            alarmEnabled,
+                            alarmOffsetMinutes,
+                            if (!hasTime && alarmEnabled) customAlarmTime else null,
+                            loudAlarm,
+                            syncToCalendar
                         )
                     }
                 },

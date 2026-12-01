@@ -74,7 +74,7 @@ class AgendaRepository(
         endTime: String?,
         priority: TaskPriority,
         category: String
-    ): Result<Unit> {
+    ): Result<String> {
         var docPath = "users/$userId/tasks"
         return try {
             val uid = requireUserId(userId)
@@ -102,7 +102,7 @@ class AgendaRepository(
             )
             val payload = rawMap.filterValues { it != null }
             docRef.set(payload).await()
-            Result.success(Unit)
+            Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

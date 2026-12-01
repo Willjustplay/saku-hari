@@ -1,8 +1,16 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,23 +31,34 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.AlarmOn
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wallet
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,9 +84,11 @@ import com.example.data.TaskPriority
 import com.example.data.TransactionType
 import com.example.data.UiState
 import com.example.data.Wallet
+import com.example.integration.AlarmIntegrationManager
+import com.example.integration.AppAppearanceSettings
+import com.example.integration.AppThemeMode
 import com.example.ui.theme.AmberTertiary
 import com.example.ui.theme.EmeraldDeep
-import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.MonoAmountStyle
 import com.example.ui.theme.MonoHeroAmountStyle
 import com.example.ui.theme.MonoTimeStyle
@@ -76,15 +97,21 @@ import com.example.viewmodel.BudgetHealth
 import com.example.viewmodel.BudgetProgressItem
 import com.example.viewmodel.FinanceDashboardSummary
 import com.example.viewmodel.TodayAgendaSummary
+import java.util.Calendar
 
 @Composable
 fun DashboardScreen(
     userName: String?,
     userPhotoUrl: String?,
+    appearance: AppAppearanceSettings,
+    hasCalendarPermission: Boolean,
     walletsState: UiState<List<Wallet>>,
     financeSummary: FinanceDashboardSummary,
     todayAgenda: TodayAgendaSummary,
     onOpenProfile: () -> Unit,
+    onCycleThemeMode: () -> Unit,
+    onToggleHideBalance: () -> Unit,
+    onOpenIntegrationCenter: () -> Unit,
     onAddTransaction: (TransactionType) -> Unit,
     onAddWallet: () -> Unit,
     onEditWallet: (Wallet) -> Unit,
@@ -98,76 +125,236 @@ fun DashboardScreen(
     modifier: Modifier = Modifier
 ) {
     val firstName = userName?.trim()?.substringBefore(" ").takeIf { !it.isNullOrBlank() } ?: "Sahabat"
+    val liveCal = rememberLiveClockCalendar()
+    val currentHour = liveCal.get(Calendar.HOUR_OF_DAY)
+    val liveClockText = Formatters.formatClockFromCalendar(liveCal)
+    val ambiance = remember(currentHour) { timeAmbianceForHour(currentHour) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Header Greeting + Profile Avatar
-        item {
+        // Dynamic Greeting Header + Live Clock + Theme Switcher + Profile Avatar
+        item(key = "dashboard_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = Formatters.formatReadableDate(Formatters.todayDateKey()),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = ambiance.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "${Formatters.formatReadableDate(Formatters.todayDateKey())} • $liveClockText",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${Formatters.greetingForHour()}, $firstName",
+                        text = "${ambiance.greeting}, $firstName",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onOpenProfile)
-                        .testTag("profile_avatar_button")
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (!userPhotoUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = userPhotoUrl,
-                            contentDescription = stringResource(R.string.cd_profile),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                            Text(
-                                text = firstName.first().uppercase(),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                    // Quick Theme Mode Toggle
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onCycleThemeMode)
+                            .testTag("dashboard_theme_toggle")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = when (appearance.themeMode) {
+                                    AppThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+                                    AppThemeMode.LIGHT -> Icons.Rounded.LightMode
+                                    AppThemeMode.DARK -> Icons.Rounded.DarkMode
+                                },
+                                contentDescription = stringResource(R.string.cd_toggle_theme),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
                             )
+                        }
+                    }
+
+                    // Profile Avatar
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenProfile)
+                            .testTag("profile_avatar_button")
+                    ) {
+                        if (!userPhotoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = userPhotoUrl,
+                                contentDescription = stringResource(R.string.cd_profile),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                Text(
+                                    text = firstName.first().uppercase(),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Hero Balance & Daily Cashflow Card
-        item {
+        // Dynamic Time-of-Day Aurora Hero Balance Card
+        item(key = "hero_balance") {
             HeroBalanceCard(
                 summary = financeSummary,
+                ambiance = ambiance,
+                hideBalance = appearance.hideBalance,
+                onToggleHideBalance = onToggleHideBalance,
                 onQuickIncome = { onAddTransaction(TransactionType.INCOME) },
                 onQuickExpense = { onAddTransaction(TransactionType.EXPENSE) }
             )
         }
 
+        // Live Calendar & Alarm Connection Status Strip + Next Upcoming Countdown
+        item(key = "integration_live_strip") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiveStatusPillCard(
+                        icon = Icons.Rounded.CalendarMonth,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        title = "Kalender",
+                        subtitle = if (hasCalendarPermission) {
+                            if (todayAgenda.todayDeviceEventCount > 0) "${todayAgenda.todayDeviceEventCount} acara hari ini"
+                            else "Tersambung"
+                        } else {
+                            "Ketuk hubungkan"
+                        },
+                        connected = hasCalendarPermission,
+                        onClick = if (hasCalendarPermission) onNavigateToAgenda else onOpenIntegrationCenter,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dashboard_calendar_status_card")
+                    )
+                    LiveStatusPillCard(
+                        icon = if (todayAgenda.activeAlarmCount > 0) Icons.Rounded.AlarmOn else Icons.Rounded.Alarm,
+                        iconTint = AmberTertiary,
+                        title = "Alarm",
+                        subtitle = if (todayAgenda.activeAlarmCount > 0) {
+                            "${todayAgenda.activeAlarmCount} alarm aktif"
+                        } else {
+                            "Atur pengingat"
+                        },
+                        connected = todayAgenda.activeAlarmCount > 0,
+                        onClick = onOpenIntegrationCenter,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dashboard_alarm_status_card")
+                    )
+                }
+
+                AnimatedVisibility(visible = todayAgenda.nextUpcoming != null) {
+                    val upcoming = todayAgenda.nextUpcoming
+                    if (upcoming != null) {
+                        val countdown = AlarmIntegrationManager.formatCountdown(
+                            triggerMillis = upcoming.triggerMillis,
+                            nowMillis = liveCal.timeInMillis
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(onClick = onNavigateToAgenda)
+                                .testTag("dashboard_next_upcoming_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (upcoming.isAlarmEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.Schedule,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Agenda Berikutnya • ${upcoming.timeLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = upcoming.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface
+                                ) {
+                                    Text(
+                                        text = countdown,
+                                        style = MonoTimeStyle,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Horizontal Wallets Strip
-        item {
+        item(key = "wallets_strip") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(
                     title = "Dompet Saya",
@@ -195,6 +382,7 @@ fun DashboardScreen(
                             items(walletsState.data, key = { it.id }) { wallet ->
                                 CompactWalletCard(
                                     wallet = wallet,
+                                    hideBalance = appearance.hideBalance,
                                     onClick = { onEditWallet(wallet) }
                                 )
                             }
@@ -235,7 +423,7 @@ fun DashboardScreen(
         }
 
         // Unified Today's Agenda & Tasks Card
-        item {
+        item(key = "today_agenda_card") {
             TodayAgendaDashboardCard(
                 summary = todayAgenda,
                 onAddAgenda = onAddAgenda,
@@ -247,7 +435,7 @@ fun DashboardScreen(
 
         // Budget Peek (if user set monthly budgets)
         if (financeSummary.topBudgetProgress.isNotEmpty()) {
-            item {
+            item(key = "budget_peek") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(
                         title = "Pantauan Anggaran Bulan Ini",
@@ -265,7 +453,7 @@ fun DashboardScreen(
         }
 
         // Recent Transactions Section
-        item {
+        item(key = "recent_tx_header") {
             SectionHeader(
                 title = "Transaksi Terbaru",
                 actionLabel = "Lihat Semua",
@@ -274,7 +462,7 @@ fun DashboardScreen(
         }
 
         if (financeSummary.recentTransactions.isEmpty()) {
-            item {
+            item(key = "empty_tx_card") {
                 EmptyStateCard(
                     icon = Icons.Rounded.Wallet,
                     title = "Belum ada transaksi",
@@ -288,7 +476,73 @@ fun DashboardScreen(
             items(financeSummary.recentTransactions, key = { it.id }) { tx ->
                 TransactionRowCard(
                     transaction = tx,
-                    onClick = { onEditTransaction(tx) }
+                    onClick = { onEditTransaction(tx) },
+                    modifier = Modifier.animateItem()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveStatusPillCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    connected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (connected) iconTint.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+            .pressBounce(interactionSource)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(iconTint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (connected) iconTint else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -298,12 +552,28 @@ fun DashboardScreen(
 @Composable
 private fun HeroBalanceCard(
     summary: FinanceDashboardSummary,
+    ambiance: TimeAmbiance,
+    hideBalance: Boolean,
+    onToggleHideBalance: () -> Unit,
     onQuickIncome: () -> Unit,
     onQuickExpense: () -> Unit
 ) {
+    val infinite = rememberInfiniteTransition(label = "hero_aurora")
+    val orbShift by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 6800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "orb_shift"
+    )
+    val expenseInteraction = remember { MutableInteractionSource() }
+    val incomeInteraction = remember { MutableInteractionSource() }
+
     Surface(
         shape = RoundedCornerShape(26.dp),
-        color = EmeraldPrimary,
+        color = ambiance.heroStart,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("hero_balance_card")
@@ -313,51 +583,97 @@ private fun HeroBalanceCard(
                 .fillMaxWidth()
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(EmeraldPrimary, EmeraldDeep)
+                        colors = listOf(ambiance.heroStart, ambiance.heroMid, ambiance.heroEnd)
                     )
                 )
                 .drawBehind {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
-                            center = Offset(size.width * 0.9f, size.height * 0.15f),
-                            radius = size.width * 0.55f
-                        ),
-                        radius = size.width * 0.55f,
-                        center = Offset(size.width * 0.9f, size.height * 0.15f)
+                    val topOrbCenter = Offset(
+                        x = size.width * (0.82f + 0.12f * orbShift),
+                        y = size.height * (0.14f + 0.08f * orbShift)
                     )
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFFE6B86A).copy(alpha = 0.12f), Color.Transparent),
-                            center = Offset(size.width * 0.12f, size.height * 0.92f),
-                            radius = size.width * 0.45f
+                            colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                            center = topOrbCenter,
+                            radius = size.width * 0.56f
                         ),
-                        radius = size.width * 0.45f,
-                        center = Offset(size.width * 0.12f, size.height * 0.92f)
+                        radius = size.width * 0.56f,
+                        center = topOrbCenter
+                    )
+                    val bottomOrbCenter = Offset(
+                        x = size.width * (0.18f - 0.08f * orbShift),
+                        y = size.height * (0.90f - 0.10f * orbShift)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(ambiance.glowAccent.copy(alpha = 0.18f), Color.Transparent),
+                            center = bottomOrbCenter,
+                            radius = size.width * 0.48f
+                        ),
+                        radius = size.width * 0.48f,
+                        center = bottomOrbCenter
                     )
                 }
                 .padding(22.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column {
-                    Text(
-                        text = "Total Saldo Gabungan",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White.copy(alpha = 0.8f)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = Formatters.formatRupiah(summary.totalBalance),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Total Saldo Gabungan",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White.copy(alpha = 0.82f)
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = ambiance.periodLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onToggleHideBalance,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("toggle_balance_visibility")
+                        ) {
+                            Icon(
+                                imageVector = if (hideBalance) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = stringResource(R.string.cd_toggle_balance),
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    AnimatedRupiahText(
+                        amount = summary.totalBalance,
                         style = MonoHeroAmountStyle,
                         color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        hidden = hideBalance
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     val todayNet = summary.todayIncome - summary.todayExpense
                     Text(
-                        text = "Hari ini: Masuk ${Formatters.formatCompactRupiah(summary.todayIncome)} • Keluar ${Formatters.formatCompactRupiah(summary.todayExpense)}" +
-                            if (todayNet != 0L) " (${if (todayNet > 0) "+" else ""}${Formatters.formatCompactRupiah(todayNet)})" else "",
+                        text = if (hideBalance) {
+                            "Mode privasi aktif • Ketuk ikon mata untuk menampilkan"
+                        } else {
+                            "Hari ini: Masuk ${Formatters.formatCompactRupiah(summary.todayIncome)} • Keluar ${Formatters.formatCompactRupiah(summary.todayExpense)}" +
+                                if (todayNet != 0L) " (${if (todayNet > 0) "+" else ""}${Formatters.formatCompactRupiah(todayNet)})" else ""
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.78f)
                     )
@@ -371,6 +687,7 @@ private fun HeroBalanceCard(
                     HeroMetricPill(
                         label = "Pemasukan Bln Ini",
                         amount = summary.monthIncome,
+                        hidden = hideBalance,
                         icon = Icons.Rounded.ArrowDownward,
                         iconBg = Color(0xFF34C49B).copy(alpha = 0.28f),
                         iconTint = Color(0xFFA6F4DC),
@@ -379,6 +696,7 @@ private fun HeroBalanceCard(
                     HeroMetricPill(
                         label = "Pengeluaran Bln Ini",
                         amount = summary.monthExpense,
+                        hidden = hideBalance,
                         icon = Icons.Rounded.ArrowUpward,
                         iconBg = Color(0xFFF08D73).copy(alpha = 0.28f),
                         iconTint = Color(0xFFFFD3C6),
@@ -386,7 +704,7 @@ private fun HeroBalanceCard(
                     )
                 }
 
-                // Quick actions row
+                // Quick actions row with tactile press bounce
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -397,8 +715,13 @@ private fun HeroBalanceCard(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .pressBounce(expenseInteraction)
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onQuickExpense)
+                            .clickable(
+                                interactionSource = expenseInteraction,
+                                indication = null,
+                                onClick = onQuickExpense
+                            )
                             .testTag("quick_add_expense_button")
                     ) {
                         Row(
@@ -428,8 +751,13 @@ private fun HeroBalanceCard(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .pressBounce(incomeInteraction)
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onQuickIncome)
+                            .clickable(
+                                interactionSource = incomeInteraction,
+                                indication = null,
+                                onClick = onQuickIncome
+                            )
                             .testTag("quick_add_income_button")
                     ) {
                         Row(
@@ -461,6 +789,7 @@ private fun HeroBalanceCard(
 private fun HeroMetricPill(
     label: String,
     amount: Long,
+    hidden: Boolean,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     iconBg: Color,
     iconTint: Color,
@@ -493,12 +822,12 @@ private fun HeroMetricPill(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = Formatters.formatCompactRupiah(amount),
+                AnimatedRupiahText(
+                    amount = amount,
                     style = MonoAmountStyle.copy(fontSize = 14.sp),
                     color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    compact = true,
+                    hidden = hidden
                 )
             }
         }
@@ -508,9 +837,11 @@ private fun HeroMetricPill(
 @Composable
 private fun CompactWalletCard(
     wallet: Wallet,
+    hideBalance: Boolean,
     onClick: () -> Unit
 ) {
     val accent = Formatters.parseHexColor(wallet.colorHex)
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -518,8 +849,13 @@ private fun CompactWalletCard(
         modifier = Modifier
             .width(158.dp)
             .height(92.dp)
+            .pressBounce(interactionSource)
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
             .testTag("wallet_card_${wallet.id}")
     ) {
         Column(
@@ -561,12 +897,11 @@ private fun CompactWalletCard(
                     )
                 }
             }
-            Text(
-                text = Formatters.formatRupiah(wallet.balance),
+            AnimatedRupiahText(
+                amount = wallet.balance,
                 style = MonoAmountStyle.copy(fontSize = 14.sp),
                 color = if (wallet.balance < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                hidden = hideBalance
             )
         }
     }
@@ -641,14 +976,11 @@ private fun TodayAgendaDashboardCard(
             if (summary.totalCount > 0) {
                 Spacer(modifier = Modifier.height(10.dp))
                 val progress = summary.completedCount.toFloat() / summary.totalCount.toFloat()
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(CircleShape),
+                AnimatedLinearProgressBar(
+                    progress = progress,
                     color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    height = 6.dp
                 )
             }
 
@@ -685,6 +1017,7 @@ private fun TodayAgendaDashboardCard(
                 }
             } else {
                 summary.previewItems.forEachIndexed { index, item ->
+                    val meta = summary.metaMap[item.id]
                     if (index > 0) {
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant,
@@ -747,6 +1080,22 @@ private fun TodayAgendaDashboardCard(
                                     }
                                 }
                                 PriorityMiniBadge(priority = item.taskPriority)
+                                if (meta?.alarmEnabled == true && !item.completed) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AlarmOn,
+                                        contentDescription = "Alarm aktif",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                if (meta?.calendarSyncEnabled == true) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CalendarMonth,
+                                        contentDescription = "Tersinkron Kalender",
+                                        tint = AmberTertiary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -792,14 +1141,12 @@ private fun BudgetProgressCompactRow(
                     color = barColor
                 )
             }
-            LinearProgressIndicator(
-                progress = { item.progressFraction.coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(CircleShape),
+            AnimatedLinearProgressBar(
+                progress = item.progressFraction,
                 color = barColor,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                height = 6.dp,
+                pulseWhenOver = true
             )
         }
     }
@@ -832,20 +1179,27 @@ fun SectionHeader(
 @Composable
 fun TransactionRowCard(
     transaction: FinanceTransaction,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val meta = AppCategories.metaFor(transaction.category, transaction.transactionType)
     val isIncome = transaction.transactionType == TransactionType.INCOME
     val amountColor = if (isIncome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+    val interactionSource = remember { MutableInteractionSource() }
 
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .pressBounce(interactionSource, pressedScale = 0.98f)
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
             .testTag("transaction_item_${transaction.id}")
     ) {
         Row(

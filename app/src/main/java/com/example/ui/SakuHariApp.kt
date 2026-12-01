@@ -1,6 +1,17 @@
 package com.example.ui
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,15 +40,21 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AlarmAdd
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -55,6 +72,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +89,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -87,6 +108,9 @@ import com.example.data.TransactionType
 import com.example.data.UiState
 import com.example.data.Wallet
 import com.example.data.signOutUser
+import com.example.integration.AlarmIntegrationManager
+import com.example.integration.CalendarIntegrationManager
+import com.example.integration.IntegrationPrefsStore
 import com.example.viewmodel.AgendaViewModel
 import com.example.viewmodel.FinanceViewModel
 import com.google.firebase.auth.FirebaseUser
@@ -106,6 +130,7 @@ enum class AppTab(
 
 private sealed interface ActiveSheet {
     data object QuickAddChooser : ActiveSheet
+    data object IntegrationCenter : ActiveSheet
     data class TransactionEditor(
         val existing: FinanceTransaction? = null,
         val initialType: TransactionType = TransactionType.EXPENSE
@@ -118,12 +143,16 @@ private sealed interface ActiveSheet {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SakuHariApp(
-    user: FirebaseUser
+    user: FirebaseUser,
+    requestedTab: AppTab? = null,
+    onRequestedTabConsumed: () -> Unit = {}
 ) {
     val uid = user.uid
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val prefsStore = remember(context) { IntegrationPrefsStore.getInstance(context) }
 
     val financeViewModel: FinanceViewModel = viewModel(
         key = "finance_$uid",
@@ -144,10 +173,16 @@ fun SakuHariApp(
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val dbId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(dbId)
-                AgendaViewModel(AgendaRepository(db), uid)
+                AgendaViewModel(AgendaRepository(db), uid, app.applicationContext)
             }
         }
     )
+
+    val appearance by prefsStore.appearance.collectAsStateWithLifecycle()
+    val integrationSettings by agendaViewModel.integrationSettings.collectAsStateWithLifecycle()
+    val upcomingAlarms by agendaViewModel.upcomingAlarms.collectAsStateWithLifecycle()
+    val deviceCalendarEvents by agendaViewModel.deviceCalendarEvents.collectAsStateWithLifecycle()
+    val isCalendarLoading by agendaViewModel.isCalendarLoading.collectAsStateWithLifecycle()
 
     val walletsState by financeViewModel.walletsState.collectAsStateWithLifecycle()
     val transactionsState by financeViewModel.transactionsState.collectAsStateWithLifecycle()
@@ -165,6 +200,69 @@ fun SakuHariApp(
     val priorityFilter by agendaViewModel.priorityFilter.collectAsStateWithLifecycle()
     val agendaSaving by agendaViewModel.isSaving.collectAsStateWithLifecycle()
 
+    // Live runtime permission state (refreshed on resume & permission callbacks)
+    var hasCalendarRead by remember { mutableStateOf(CalendarIntegrationManager.hasReadCalendarPermission(context)) }
+    var hasCalendarWrite by remember { mutableStateOf(CalendarIntegrationManager.hasWriteCalendarPermission(context)) }
+    var hasNotifPerm by remember { mutableStateOf(AlarmIntegrationManager.hasNotificationPermission(context)) }
+    var canExactAlarm by remember { mutableStateOf(AlarmIntegrationManager.canScheduleExactAlarms(context)) }
+
+    fun refreshPermissionStates() {
+        hasCalendarRead = CalendarIntegrationManager.hasReadCalendarPermission(context)
+        hasCalendarWrite = CalendarIntegrationManager.hasWriteCalendarPermission(context)
+        hasNotifPerm = AlarmIntegrationManager.hasNotificationPermission(context)
+        canExactAlarm = AlarmIntegrationManager.canScheduleExactAlarms(context)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshPermissionStates()
+                if (CalendarIntegrationManager.hasReadCalendarPermission(context)) {
+                    agendaViewModel.refreshDeviceCalendar()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        refreshPermissionStates()
+        val grantedRead = results[Manifest.permission.READ_CALENDAR] == true || hasCalendarRead
+        val grantedWrite = results[Manifest.permission.WRITE_CALENDAR] == true || hasCalendarWrite
+        if (grantedRead || grantedWrite) {
+            agendaViewModel.refreshDeviceCalendar()
+            agendaViewModel.emitMessage("Kalender perangkat berhasil terhubung")
+        } else {
+            agendaViewModel.emitMessage("Izin kalender ditolak. Anda tetap bisa pakai tombol Buka Kalender.")
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        refreshPermissionStates()
+        if (granted) {
+            agendaViewModel.emitMessage("Izin notifikasi alarm aktif")
+        } else {
+            agendaViewModel.emitMessage("Aktifkan izin notifikasi agar alarm pengingat muncul")
+        }
+    }
+
+    fun requestCalendarPermissions() {
+        calendarPermissionLauncher.launch(
+            arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+        )
+    }
+
+    fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(financeViewModel) {
         financeViewModel.uiMessage.collect { msg -> snackbarHostState.showSnackbar(msg) }
@@ -173,7 +271,14 @@ fun SakuHariApp(
         agendaViewModel.uiMessage.collect { msg -> snackbarHostState.showSnackbar(msg) }
     }
 
-    var currentTab by remember { mutableStateOf(AppTab.HOME) }
+    var currentTab by remember { mutableStateOf(requestedTab ?: AppTab.HOME) }
+    LaunchedEffect(requestedTab) {
+        if (requestedTab != null) {
+            currentTab = requestedTab
+            onRequestedTabConsumed()
+        }
+    }
+
     var activeSheet by remember { mutableStateOf<ActiveSheet?>(null) }
     var showProfileDialog by remember { mutableStateOf(false) }
 
@@ -182,6 +287,7 @@ fun SakuHariApp(
     }
 
     val walletsList = (walletsState as? UiState.Success)?.data.orEmpty()
+    val pendingAgendaCount = (todayAgenda.totalCount - todayAgenda.completedCount).coerceAtLeast(0)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -202,10 +308,28 @@ fun SakuHariApp(
                                 selected = selected,
                                 onClick = { currentTab = tab },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = stringResource(tab.labelRes)
-                                    )
+                                    if (tab == AppTab.AGENDA && pendingAgendaCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                                ) {
+                                                    Text(if (pendingAgendaCount > 9) "9+" else pendingAgendaCount.toString())
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = stringResource(tab.labelRes)
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes)
+                                        )
+                                    }
                                 },
                                 label = {
                                     Text(
@@ -227,7 +351,7 @@ fun SakuHariApp(
                 }
             },
             floatingActionButton = {
-                FloatingActionButton(
+                ExtendedFloatingActionButton(
                     onClick = {
                         activeSheet = when (currentTab) {
                             AppTab.HOME -> ActiveSheet.QuickAddChooser
@@ -241,10 +365,30 @@ fun SakuHariApp(
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.testTag("main_fab")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.cd_quick_add)
-                    )
+                    AnimatedContent(
+                        targetState = currentTab,
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                        label = "fab_morph"
+                    ) { tab ->
+                        val (fabIcon, fabLabel) = when (tab) {
+                            AppTab.HOME -> Icons.Rounded.Add to "Catat"
+                            AppTab.FINANCE -> Icons.Rounded.SwapVert to "Transaksi"
+                            AppTab.AGENDA -> Icons.Rounded.CalendarMonth to "Agenda"
+                            AppTab.REPORTS -> Icons.Rounded.Savings to "Anggaran"
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = fabIcon,
+                                contentDescription = stringResource(R.string.cd_quick_add),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = fabLabel,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
                 }
             }
         ) { innerPadding ->
@@ -287,82 +431,130 @@ fun SakuHariApp(
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Box(modifier = Modifier.fillMaxSize().widthIn(max = 720.dp)) {
-                        when (currentTab) {
-                            AppTab.HOME -> DashboardScreen(
-                                userName = user.displayName,
-                                userPhotoUrl = user.photoUrl?.toString(),
-                                walletsState = walletsState,
-                                financeSummary = financeSummary,
-                                todayAgenda = todayAgenda,
-                                onOpenProfile = { showProfileDialog = true },
-                                onAddTransaction = { type ->
-                                    activeSheet = ActiveSheet.TransactionEditor(initialType = type)
-                                },
-                                onAddWallet = { activeSheet = ActiveSheet.WalletEditor() },
-                                onEditWallet = { wallet ->
-                                    activeSheet = ActiveSheet.WalletEditor(existing = wallet)
-                                },
-                                onEditTransaction = { tx ->
-                                    activeSheet = ActiveSheet.TransactionEditor(existing = tx)
-                                },
-                                onAddAgenda = { activeSheet = ActiveSheet.AgendaEditor() },
-                                onToggleAgenda = agendaViewModel::toggleCompleted,
-                                onEditAgenda = { item ->
-                                    activeSheet = ActiveSheet.AgendaEditor(existing = item)
-                                },
-                                onNavigateToFinance = { currentTab = AppTab.FINANCE },
-                                onNavigateToAgenda = { currentTab = AppTab.AGENDA },
-                                onNavigateToReports = { currentTab = AppTab.REPORTS }
-                            )
+                        AnimatedContent(
+                            targetState = currentTab,
+                            transitionSpec = {
+                                val movingForward = targetState.ordinal >= initialState.ordinal
+                                (slideInHorizontally(tween(260)) { if (movingForward) it / 8 else -it / 8 } +
+                                    fadeIn(tween(240))) togetherWith
+                                    (slideOutHorizontally(tween(220)) { if (movingForward) -it / 10 else it / 10 } +
+                                        fadeOut(tween(180)))
+                            },
+                            label = "tab_content_transition"
+                        ) { tab ->
+                            when (tab) {
+                                AppTab.HOME -> DashboardScreen(
+                                    userName = user.displayName,
+                                    userPhotoUrl = user.photoUrl?.toString(),
+                                    appearance = appearance,
+                                    hasCalendarPermission = hasCalendarRead,
+                                    walletsState = walletsState,
+                                    financeSummary = financeSummary,
+                                    todayAgenda = todayAgenda,
+                                    onOpenProfile = { showProfileDialog = true },
+                                    onCycleThemeMode = {
+                                        val next = prefsStore.cycleThemeMode()
+                                        agendaViewModel.emitMessage("Tema: ${next.label}")
+                                    },
+                                    onToggleHideBalance = { prefsStore.toggleHideBalance() },
+                                    onOpenIntegrationCenter = { activeSheet = ActiveSheet.IntegrationCenter },
+                                    onAddTransaction = { type ->
+                                        activeSheet = ActiveSheet.TransactionEditor(initialType = type)
+                                    },
+                                    onAddWallet = { activeSheet = ActiveSheet.WalletEditor() },
+                                    onEditWallet = { wallet ->
+                                        activeSheet = ActiveSheet.WalletEditor(existing = wallet)
+                                    },
+                                    onEditTransaction = { tx ->
+                                        activeSheet = ActiveSheet.TransactionEditor(existing = tx)
+                                    },
+                                    onAddAgenda = { activeSheet = ActiveSheet.AgendaEditor() },
+                                    onToggleAgenda = agendaViewModel::toggleCompleted,
+                                    onEditAgenda = { item ->
+                                        activeSheet = ActiveSheet.AgendaEditor(existing = item)
+                                    },
+                                    onNavigateToFinance = { currentTab = AppTab.FINANCE },
+                                    onNavigateToAgenda = { currentTab = AppTab.AGENDA },
+                                    onNavigateToReports = { currentTab = AppTab.REPORTS }
+                                )
 
-                            AppTab.FINANCE -> FinanceScreen(
-                                walletsState = walletsState,
-                                transactionsState = transactionsState,
-                                filteredTransactions = filteredTransactions,
-                                filterState = filterState,
-                                onSearchQueryChange = financeViewModel::updateSearchQuery,
-                                onTypeFilterChange = financeViewModel::updateTypeFilter,
-                                onWalletFilterToggle = financeViewModel::updateWalletFilter,
-                                onCategoryFilterChange = financeViewModel::updateCategoryFilter,
-                                onPeriodFilterChange = financeViewModel::updatePeriodFilter,
-                                onResetFilters = financeViewModel::resetFilters,
-                                onAddWallet = { activeSheet = ActiveSheet.WalletEditor() },
-                                onEditWallet = { wallet ->
-                                    activeSheet = ActiveSheet.WalletEditor(existing = wallet)
-                                },
-                                onAddTransaction = { type ->
-                                    activeSheet = ActiveSheet.TransactionEditor(initialType = type)
-                                },
-                                onEditTransaction = { tx ->
-                                    activeSheet = ActiveSheet.TransactionEditor(existing = tx)
-                                }
-                            )
+                                AppTab.FINANCE -> FinanceScreen(
+                                    walletsState = walletsState,
+                                    transactionsState = transactionsState,
+                                    filteredTransactions = filteredTransactions,
+                                    filterState = filterState,
+                                    onSearchQueryChange = financeViewModel::updateSearchQuery,
+                                    onTypeFilterChange = financeViewModel::updateTypeFilter,
+                                    onWalletFilterToggle = financeViewModel::updateWalletFilter,
+                                    onCategoryFilterChange = financeViewModel::updateCategoryFilter,
+                                    onPeriodFilterChange = financeViewModel::updatePeriodFilter,
+                                    onResetFilters = financeViewModel::resetFilters,
+                                    onAddWallet = { activeSheet = ActiveSheet.WalletEditor() },
+                                    onEditWallet = { wallet ->
+                                        activeSheet = ActiveSheet.WalletEditor(existing = wallet)
+                                    },
+                                    onAddTransaction = { type ->
+                                        activeSheet = ActiveSheet.TransactionEditor(initialType = type)
+                                    },
+                                    onEditTransaction = { tx ->
+                                        activeSheet = ActiveSheet.TransactionEditor(existing = tx)
+                                    }
+                                )
 
-                            AppTab.AGENDA -> AgendaScreen(
-                                tasksState = tasksState,
-                                dayView = dayAgendaView,
-                                statusFilter = statusFilter,
-                                priorityFilter = priorityFilter,
-                                onSelectDate = agendaViewModel::selectDate,
-                                onJumpToday = agendaViewModel::jumpToToday,
-                                onStatusFilterChange = agendaViewModel::updateStatusFilter,
-                                onPriorityFilterToggle = agendaViewModel::updatePriorityFilter,
-                                onAddAgenda = { activeSheet = ActiveSheet.AgendaEditor() },
-                                onToggleCompleted = agendaViewModel::toggleCompleted,
-                                onEditAgenda = { item ->
-                                    activeSheet = ActiveSheet.AgendaEditor(existing = item)
-                                }
-                            )
+                                AppTab.AGENDA -> AgendaScreen(
+                                    tasksState = tasksState,
+                                    dayView = dayAgendaView,
+                                    statusFilter = statusFilter,
+                                    priorityFilter = priorityFilter,
+                                    hasCalendarPermission = hasCalendarRead,
+                                    showDeviceCalendarEvents = integrationSettings.showDeviceCalendarEvents,
+                                    isCalendarLoading = isCalendarLoading,
+                                    onSelectDate = agendaViewModel::selectDate,
+                                    onShiftCalendarMonth = agendaViewModel::shiftCalendarMonth,
+                                    onJumpToday = agendaViewModel::jumpToToday,
+                                    onStatusFilterChange = agendaViewModel::updateStatusFilter,
+                                    onPriorityFilterToggle = agendaViewModel::updatePriorityFilter,
+                                    onAddAgenda = { activeSheet = ActiveSheet.AgendaEditor() },
+                                    onToggleCompleted = agendaViewModel::toggleCompleted,
+                                    onEditAgenda = { item ->
+                                        activeSheet = ActiveSheet.AgendaEditor(existing = item)
+                                    },
+                                    onQuickToggleAlarm = { item ->
+                                        if (!hasNotifPerm) {
+                                            requestNotificationPermission()
+                                        }
+                                        agendaViewModel.quickToggleTaskAlarm(item)
+                                    },
+                                    onOpenSystemClockForItem = { item, meta ->
+                                        val (h, m) = AlarmIntegrationManager.extractAlarmHourMinute(
+                                            startTime = item.startTime,
+                                            customAlarmTime = meta?.customAlarmTime,
+                                            offsetMinutes = meta?.alarmOffsetMinutes ?: 0
+                                        )
+                                        if (!AlarmIntegrationManager.openSystemClockAlarm(context, h, m, item.title)) {
+                                            agendaViewModel.emitMessage("Aplikasi Jam Alarm perangkat tidak ditemukan.")
+                                        }
+                                    },
+                                    onOpenCalendarApp = { dateKey ->
+                                        if (!CalendarIntegrationManager.openCalendarAtDate(context, dateKey)) {
+                                            agendaViewModel.emitMessage("Aplikasi Kalender perangkat tidak ditemukan.")
+                                        }
+                                    },
+                                    onRequestCalendarPermission = { requestCalendarPermissions() },
+                                    onImportDeviceEvent = agendaViewModel::importDeviceCalendarEvent,
+                                    onOpenIntegrationCenter = { activeSheet = ActiveSheet.IntegrationCenter }
+                                )
 
-                            AppTab.REPORTS -> ReportsScreen(
-                                report = monthlyReport,
-                                onPreviousMonth = { financeViewModel.shiftSelectedMonth(-1) },
-                                onNextMonth = { financeViewModel.shiftSelectedMonth(1) },
-                                onAddBudget = { activeSheet = ActiveSheet.BudgetEditor() },
-                                onEditBudget = { budget ->
-                                    activeSheet = ActiveSheet.BudgetEditor(existing = budget)
-                                }
-                            )
+                                AppTab.REPORTS -> ReportsScreen(
+                                    report = monthlyReport,
+                                    onPreviousMonth = { financeViewModel.shiftSelectedMonth(-1) },
+                                    onNextMonth = { financeViewModel.shiftSelectedMonth(1) },
+                                    onAddBudget = { activeSheet = ActiveSheet.BudgetEditor() },
+                                    onEditBudget = { budget ->
+                                        activeSheet = ActiveSheet.BudgetEditor(existing = budget)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -396,12 +588,85 @@ fun SakuHariApp(
                     QuickAddOptionCard(
                         icon = Icons.Rounded.EventNote,
                         title = "Tambah Tugas atau Jadwal",
-                        subtitle = "Atur prioritas tugas & penanda waktu harian",
+                        subtitle = "Atur prioritas, alarm pengingat & sinkron kalender",
                         onClick = { activeSheet = ActiveSheet.AgendaEditor() },
                         testTag = "quick_chooser_agenda"
                     )
+                    QuickAddOptionCard(
+                        icon = Icons.Rounded.AlarmAdd,
+                        title = "Kalender, Alarm & Tema",
+                        subtitle = "Hubungkan Kalender HP, alarm harian & warna dinamis",
+                        onClick = { activeSheet = ActiveSheet.IntegrationCenter },
+                        testTag = "quick_chooser_integrations"
+                    )
                 }
             }
+        }
+
+        ActiveSheet.IntegrationCenter -> {
+            IntegrationCenterSheet(
+                appearance = appearance,
+                integrationSettings = integrationSettings,
+                hasCalendarPermission = hasCalendarRead && hasCalendarWrite,
+                hasNotificationPermission = hasNotifPerm,
+                canScheduleExactAlarm = canExactAlarm,
+                deviceCalendarEventCount = deviceCalendarEvents.size,
+                upcomingAlarms = upcomingAlarms,
+                onDismiss = { activeSheet = null },
+                onSelectThemeMode = { prefsStore.setThemeMode(it) },
+                onToggleDynamicColor = { prefsStore.setUseDynamicColor(it) },
+                onToggleHideBalance = { prefsStore.setHideBalance(it) },
+                onRequestCalendarPermission = { requestCalendarPermissions() },
+                onRequestNotificationPermission = { requestNotificationPermission() },
+                onOpenExactAlarmSettings = {
+                    if (!AlarmIntegrationManager.openExactAlarmSettings(context)) {
+                        agendaViewModel.emitMessage("Pengaturan alarm tepat waktu tidak tersedia di perangkat ini.")
+                    }
+                },
+                onToggleShowDeviceCalendar = agendaViewModel::setShowDeviceCalendarEvents,
+                onToggleDefaultSyncCalendar = agendaViewModel::setDefaultSyncToCalendar,
+                onOpenCalendarApp = {
+                    if (!CalendarIntegrationManager.openCalendarAtDate(context, dayAgendaView.selectedDateKey)) {
+                        agendaViewModel.emitMessage("Aplikasi Kalender perangkat tidak ditemukan.")
+                    }
+                },
+                onUpdateDailyFinanceAlarm = { enabled, hour, minute ->
+                    if (enabled && !hasNotifPerm) {
+                        requestNotificationPermission()
+                    }
+                    agendaViewModel.updateDailyFinanceAlarm(enabled, hour, minute)
+                },
+                onOpenSystemClockForDailyFinance = {
+                    val ok = AlarmIntegrationManager.openSystemClockAlarm(
+                        context = context,
+                        hour = integrationSettings.dailyFinanceAlarmHour,
+                        minute = integrationSettings.dailyFinanceAlarmMinute,
+                        message = "Catat Keuangan Harian SakuHari"
+                    )
+                    if (!ok) {
+                        agendaViewModel.emitMessage("Aplikasi Jam Alarm perangkat tidak ditemukan.")
+                    }
+                },
+                onCancelTaskAlarm = agendaViewModel::cancelAlarmForTask,
+                onSendTaskToSystemClock = { alarm ->
+                    val parts = alarm.timeLabel.split(":")
+                    val h = parts.getOrNull(0)?.toIntOrNull() ?: 8
+                    val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                    if (!AlarmIntegrationManager.openSystemClockAlarm(context, h, m, alarm.title)) {
+                        agendaViewModel.emitMessage("Aplikasi Jam Alarm perangkat tidak ditemukan.")
+                    }
+                },
+                onTestAlarmNotification = {
+                    if (!hasNotifPerm) {
+                        requestNotificationPermission()
+                    } else {
+                        val sent = AlarmIntegrationManager.triggerTestAlarmNotification(context, loudAlarm = true)
+                        agendaViewModel.emitMessage(
+                            if (sent) "Notifikasi uji alarm dikirim!" else "Gagal mengirim notifikasi; cek izin."
+                        )
+                    }
+                }
+            )
         }
 
         is ActiveSheet.TransactionEditor -> {
@@ -479,12 +744,20 @@ fun SakuHariApp(
         }
 
         is ActiveSheet.AgendaEditor -> {
+            val existingMeta = sheet.existing?.id?.let { dayAgendaView.metaMap[it] }
             AgendaEditorSheet(
                 existingItem = sheet.existing,
+                existingMeta = existingMeta,
                 defaultDateKey = dayAgendaView.selectedDateKey,
+                defaultSyncToCalendar = integrationSettings.defaultSyncToCalendar,
+                hasCalendarWritePermission = hasCalendarWrite,
                 isSaving = agendaSaving,
                 onDismiss = { activeSheet = null },
-                onSave = { title, notes, dateKey, startTime, endTime, priority, category ->
+                onRequestCalendarPermission = { requestCalendarPermissions() },
+                onRequestNotificationPermission = { requestNotificationPermission() },
+                onFeedbackMessage = agendaViewModel::emitMessage,
+                onSave = { title, notes, dateKey, startTime, endTime, priority, category,
+                           alarmEnabled, alarmOffsetMinutes, customAlarmTime, loudAlarm, syncToCalendar ->
                     agendaViewModel.saveAgendaItem(
                         existingItem = sheet.existing,
                         title = title,
@@ -494,6 +767,11 @@ fun SakuHariApp(
                         endTime = endTime,
                         priority = priority,
                         category = category,
+                        alarmEnabled = alarmEnabled,
+                        alarmOffsetMinutes = alarmOffsetMinutes,
+                        customAlarmTime = customAlarmTime,
+                        loudAlarm = loudAlarm,
+                        syncToCalendar = syncToCalendar,
                         onComplete = { activeSheet = null }
                     )
                 },
@@ -573,6 +851,18 @@ fun SakuHariApp(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showProfileDialog = false
+                            activeSheet = ActiveSheet.IntegrationCenter
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Kalender, Alarm & Tampilan")
                     }
                 }
             },

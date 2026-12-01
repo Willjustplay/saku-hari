@@ -1,8 +1,15 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -31,7 +38,6 @@ import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
@@ -78,6 +85,8 @@ fun ReportsScreen(
     modifier: Modifier = Modifier
 ) {
     var chartType by remember { mutableStateOf(TransactionType.EXPENSE) }
+    var selectedSliceCategory by remember(report.monthKey, chartType) { mutableStateOf<String?>(null) }
+
     val activeBreakdown = if (chartType == TransactionType.EXPENSE) {
         report.expenseBreakdown
     } else {
@@ -88,13 +97,14 @@ fun ReportsScreen(
     } else {
         report.totalIncome
     }
+    val selectedSlice = activeBreakdown.firstOrNull { it.category == selectedSliceCategory }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Header + Month Switcher
+        // Header + Animated Month Switcher
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
@@ -125,11 +135,21 @@ fun ReportsScreen(
                                 contentDescription = stringResource(R.string.cd_prev_month)
                             )
                         }
-                        Text(
-                            text = Formatters.formatMonthTitle(report.monthKey),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        AnimatedContent(
+                            targetState = report.monthKey,
+                            transitionSpec = {
+                                val forward = targetState > initialState
+                                (slideInHorizontally { if (forward) it / 3 else -it / 3 } + fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally { if (forward) -it / 3 else it / 3 } + fadeOut(tween(180)))
+                            },
+                            label = "reports_month_title"
+                        ) { monthKey ->
+                            Text(
+                                text = Formatters.formatMonthTitle(monthKey),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         IconButton(
                             onClick = onNextMonth,
                             modifier = Modifier.testTag("reports_next_month")
@@ -144,7 +164,7 @@ fun ReportsScreen(
             }
         }
 
-        // Monthly Net Summary Card
+        // Monthly Net Summary Card with Animated Counters
         item {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -168,8 +188,9 @@ fun ReportsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = Formatters.formatRupiah(report.netSavings, showSign = true),
+                            AnimatedRupiahText(
+                                amount = report.netSavings,
+                                showSign = true,
                                 style = MonoAmountStyle.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
                                 color = if (report.netSavings >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                             )
@@ -206,12 +227,10 @@ fun ReportsScreen(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = Formatters.formatRupiah(report.totalIncome),
+                                AnimatedRupiahText(
+                                    amount = report.totalIncome,
                                     style = MonoAmountStyle.copy(fontSize = 14.sp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -227,12 +246,10 @@ fun ReportsScreen(
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = Formatters.formatRupiah(report.totalExpense),
+                                AnimatedRupiahText(
+                                    amount = report.totalExpense,
                                     style = MonoAmountStyle.copy(fontSize = 14.sp),
-                                    color = MaterialTheme.colorScheme.error,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = MaterialTheme.colorScheme.error
                                 )
                             }
                         }
@@ -241,7 +258,7 @@ fun ReportsScreen(
             }
         }
 
-        // Category Donut Chart Card
+        // Interactive Category Donut Chart Card
         item {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -273,7 +290,7 @@ fun ReportsScreen(
                                 val active = chartType == tab
                                 Surface(
                                     shape = RoundedCornerShape(9.dp),
-                                    color = if (active) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
+                                    color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(9.dp))
                                         .clickable { chartType = tab }
@@ -315,20 +332,36 @@ fun ReportsScreen(
                         CategoryDonutChart(
                             slices = activeBreakdown,
                             type = chartType,
-                            centerTitle = if (chartType == TransactionType.EXPENSE) "Pengeluaran" else "Pemasukan",
-                            centerAmount = activeTotal
+                            selectedCategory = selectedSliceCategory,
+                            centerTitle = selectedSlice?.category
+                                ?: if (chartType == TransactionType.EXPENSE) "Pengeluaran" else "Pemasukan",
+                            centerSubtitle = selectedSlice?.let { "${(it.percentage * 100).toInt()}% dari total" },
+                            centerAmount = selectedSlice?.amount ?: activeTotal
                         )
 
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             activeBreakdown.forEach { item ->
                                 val meta = AppCategories.metaFor(item.category, chartType)
+                                val isSelected = selectedSliceCategory == item.category
+                                val rowBg by animateColorAsState(
+                                    targetValue = if (isSelected) meta.color.copy(alpha = 0.12f) else Color.Transparent,
+                                    animationSpec = tween(180),
+                                    label = "legend_bg"
+                                )
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(rowBg)
+                                        .clickable {
+                                            selectedSliceCategory = if (isSelected) null else item.category
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(12.dp)
+                                            .size(if (isSelected) 14.dp else 11.dp)
                                             .clip(CircleShape)
                                             .background(meta.color)
                                     )
@@ -337,6 +370,7 @@ fun ReportsScreen(
                                         Text(
                                             text = item.category,
                                             style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
@@ -422,7 +456,8 @@ fun ReportsScreen(
             items(report.budgetProgress, key = { it.budget.id }) { progressItem ->
                 BudgetDetailCard(
                     item = progressItem,
-                    onClick = { onEditBudget(progressItem.budget) }
+                    onClick = { onEditBudget(progressItem.budget) },
+                    modifier = Modifier.animateItem()
                 )
             }
         }
@@ -433,7 +468,9 @@ fun ReportsScreen(
 private fun CategoryDonutChart(
     slices: List<CategoryBreakdown>,
     type: TransactionType,
+    selectedCategory: String?,
     centerTitle: String,
+    centerSubtitle: String?,
     centerAmount: Long
 ) {
     val sweepAnim = remember(slices, type) { Animatable(0f) }
@@ -450,12 +487,13 @@ private fun CategoryDonutChart(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(210.dp),
+            .height(216.dp),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(188.dp)) {
-            val strokeWidth = 26.dp.toPx()
-            val diameter = size.minDimension - strokeWidth
+        Canvas(modifier = Modifier.size(192.dp)) {
+            val baseStroke = 26.dp.toPx()
+            val selectedStroke = 32.dp.toPx()
+            val diameter = size.minDimension - selectedStroke
             val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
             val arcSize = Size(diameter, diameter)
 
@@ -466,7 +504,7 @@ private fun CategoryDonutChart(
                 useCenter = false,
                 topLeft = topLeft,
                 size = arcSize,
-                style = Stroke(width = strokeWidth)
+                style = Stroke(width = baseStroke)
             )
 
             var currentStart = -90f
@@ -474,31 +512,51 @@ private fun CategoryDonutChart(
             slices.forEachIndexed { idx, slice ->
                 val rawSweep = slice.percentage * 360f * sweepAnim.value
                 val sweep = (rawSweep - totalGap).coerceAtLeast(1.5f)
+                val isSelected = selectedCategory == slice.category
+                val dimmed = selectedCategory != null && !isSelected
                 drawArc(
-                    color = sliceColors[idx],
+                    color = sliceColors[idx].copy(alpha = if (dimmed) 0.35f else 1f),
                     startAngle = currentStart,
                     sweepAngle = sweep,
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+                    style = Stroke(
+                        width = if (isSelected) selectedStroke else baseStroke,
+                        cap = StrokeCap.Butt
+                    )
                 )
                 currentStart += rawSweep
             }
         }
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = centerTitle,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = Formatters.formatCompactRupiah(centerAmount),
-                style = MonoAmountStyle.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
+        AnimatedContent(
+            targetState = Triple(centerTitle, centerAmount, centerSubtitle),
+            transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+            label = "donut_center"
+        ) { (title, amount, subtitle) ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = Formatters.formatCompactRupiah(amount),
+                    style = MonoAmountStyle.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
         }
     }
 }
@@ -506,7 +564,8 @@ private fun CategoryDonutChart(
 @Composable
 private fun BudgetDetailCard(
     item: BudgetProgressItem,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val meta = AppCategories.metaFor(item.budget.category, TransactionType.EXPENSE)
     val statusColor = when (item.health) {
@@ -525,7 +584,7 @@ private fun BudgetDetailCard(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
@@ -580,14 +639,12 @@ private fun BudgetDetailCard(
                 }
             }
 
-            LinearProgressIndicator(
-                progress = { item.progressFraction.coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(CircleShape),
+            AnimatedLinearProgressBar(
+                progress = item.progressFraction,
                 color = statusColor,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                height = 8.dp,
+                pulseWhenOver = true
             )
 
             Text(

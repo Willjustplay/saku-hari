@@ -1,8 +1,11 @@
 package com.example.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -169,17 +172,28 @@ fun FinanceScreen(
                         items(walletsState.data, key = { it.id }) { wallet ->
                             val isSelected = filterState.walletIdFilter == wallet.id
                             val accent = Formatters.parseHexColor(wallet.colorHex)
+                            val walletInteraction = remember { MutableInteractionSource() }
+                            val cardColor by animateColorAsState(
+                                targetValue = if (isSelected) accent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                animationSpec = tween(200),
+                                label = "wallet_filter_bg"
+                            )
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = if (isSelected) accent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                color = cardColor,
                                 border = BorderStroke(
                                     width = if (isSelected) 2.dp else 1.dp,
                                     color = if (isSelected) accent else MaterialTheme.colorScheme.outlineVariant
                                 ),
                                 modifier = Modifier
                                     .width(184.dp)
+                                    .pressBounce(walletInteraction)
                                     .clip(RoundedCornerShape(20.dp))
-                                    .clickable { onWalletFilterToggle(wallet.id) }
+                                    .clickable(
+                                        interactionSource = walletInteraction,
+                                        indication = null,
+                                        onClick = { onWalletFilterToggle(wallet.id) }
+                                    )
                                     .testTag("finance_wallet_filter_${wallet.id}")
                             ) {
                                 Column(
@@ -431,8 +445,8 @@ fun FinanceScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = Formatters.formatRupiah(filteredIncome),
+                        AnimatedRupiahText(
+                            amount = filteredIncome,
                             style = MonoAmountStyle.copy(fontSize = 14.sp),
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -443,8 +457,8 @@ fun FinanceScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = Formatters.formatRupiah(filteredExpense),
+                        AnimatedRupiahText(
+                            amount = filteredExpense,
                             style = MonoAmountStyle.copy(fontSize = 14.sp),
                             color = MaterialTheme.colorScheme.error
                         )
@@ -493,6 +507,7 @@ fun FinanceScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .animateItem()
                                     .padding(top = 4.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
@@ -512,7 +527,8 @@ fun FinanceScreen(
                         items(dayItems, key = { it.id }) { tx ->
                             TransactionRowCard(
                                 transaction = tx,
-                                onClick = { onEditTransaction(tx) }
+                                onClick = { onEditTransaction(tx) },
+                                modifier = Modifier.animateItem()
                             )
                         }
                     }
