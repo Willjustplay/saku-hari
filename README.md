@@ -1,3 +1,3 @@
 # SakuHari APK
 
-Debug build v1.0. Download: SakuHari-debug.apk
+Debug build v1.1 (Tampilan Dinamis, Koneksi Kalender & Alarm). Download: SakuHari-debug.apk
